@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:parti_motoru/src/data/cards.dart';
+import 'package:parti_motoru/src/data/party2.dart';
 import 'package:parti_motoru/src/kinds/ek4.dart' show autoCancel, clueKey, foldCase;
 
 /// QA (28.11): parti içeriği piyasa düzeyinde ve aileye uygun; Tek İpucu
@@ -45,5 +46,28 @@ void main() {
     expect(autoCancel(['Işık', 'ışık', 'güneş'], 'lamba'), [2]);
     // Gizli kelimeyi içeren ipucu elenir (büyük harf İ ile yazılsa da).
     expect(autoCancel(['İNCİ', 'deniz'], 'inci'), [1]);
+  });
+
+  test('Beş Saniye en az 150 konu, Kim En Çok en az 100 soru; 33 dil dolu, yinelenen yok', () {
+    expect(kFiveTopics.length, greaterThanOrEqualTo(150));
+    expect(kMostLikely.length, greaterThanOrEqualTo(100));
+    for (final deck in [kFiveTopics, kMostLikely]) {
+      for (final line in deck) {
+        expect(line.t.length, 33);
+        expect(line.t.every((s) => s.trim().isNotEmpty), isTrue, reason: line.t[1]);
+      }
+      for (var l = 0; l < 33; l++) {
+        final texts = [for (final line in deck) line.t[l].trim().toLowerCase()];
+        expect(texts.toSet().length, texts.length, reason: 'dil $l');
+      }
+      expect(deck.where((x) => x.tier == 0).length, greaterThanOrEqualTo(30));
+    }
+    const bad = ['alcohol', 'beer', 'wine', 'kiss', 'date', 'drunk', 'naked', 'weapon', 'gun', 'kill'];
+    for (final line in [...kFiveTopics, ...kMostLikely]) {
+      final s = line.t[1].toLowerCase();
+      for (final b in bad) {
+        expect(RegExp('\\b$b\\b').hasMatch(s), isFalse, reason: s);
+      }
+    }
   });
 }
