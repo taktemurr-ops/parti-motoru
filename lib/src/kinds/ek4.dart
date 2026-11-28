@@ -970,7 +970,12 @@ class _WyrViewState extends State<WyrView> {
 // ================================================================ Tek İpucu
 
 /// İpucunu karşılaştırmak için sadeleştirir (büyük/küçük harf, boşluk, noktalama).
-String clueKey(String s) => s.toLowerCase().replaceAll(RegExp(r'[\s\p{P}]+', unicode: true), '');
+String clueKey(String s) => foldCase(s).replaceAll(RegExp(r'[\s\p{P}]+', unicode: true), '');
+
+/// Büyük/küçük harf ve Türkçe i/ı/İ/I farkı gözetmeyen biçim ("Işık" = "ışık",
+/// "İp" = "ip"). Dart'ın toLowerCase'i 'İ'yi "i̇" yaptığı için önce eşlenir.
+String foldCase(String s) =>
+    s.replaceAll('İ', 'i').replaceAll('I', 'i').replaceAll('ı', 'i').toLowerCase().replaceAll('\u0307', '');
 
 /// Aynı olan ya da gizli kelimeyi içeren ipuçlarını eler; kalanların sırası döner.
 List<int> autoCancel(List<String> clues, String word) {

@@ -8,6 +8,7 @@ import '../core.dart';
 import '../studio_chrome.dart';
 import '../data/spectra.dart';
 import '../party.dart';
+import 'ek4.dart' show foldCase;
 import 'talk.dart' show emojiDeck, emojiDeckOk;
 
 // ---------------------------------------------------------------- Kırık Kalem
@@ -172,7 +173,7 @@ class _BrokenPenViewState extends State<BrokenPenView> {
     });
   }
 
-  String _norm(String x) => x.trim().toLowerCase();
+  String _norm(String x) => foldCase(x.trim());
 
   bool get _held {
     final last = steps.lastWhere((e) => !e.isDraw, orElse: () => const PenStep.guess(0, ''));
