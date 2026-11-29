@@ -9,6 +9,7 @@ import 'package:studio_core/core/strings.dart';
 
 import '../core.dart';
 import '../party.dart';
+import '../texts.dart';
 import 'golge_logic.dart';
 import 'golge_texts.dart';
 import 'narrator.dart';
