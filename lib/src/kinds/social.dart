@@ -8,6 +8,8 @@ import 'package:studio_core/core/strings.dart';
 import '../core.dart';
 import '../data/cards.dart';
 import '../party.dart';
+import '../studio_chrome.dart';
+import 'golge.dart';
 
 // ---------------------------------------------------------------- Köylü ve Vampir
 
@@ -48,8 +50,12 @@ class VampireKind extends PartiKind {
     return true;
   }
 
+  /// Çevrimiçi masa yalnız "Köylüler ve Gölgeler" biçimindedir.
   @override
-  Widget build(PartiPlay play) => VampireView(play: play);
+  List<int> get onlineSeats => const [5, 6, 7, 8, 9, 10, 11, 12];
+
+  @override
+  Widget build(PartiPlay play) => play.ctx.match != null ? GolgeOnline(play: play) : VampireView(play: play);
 }
 
 class VampireView extends StatefulWidget {
@@ -75,6 +81,9 @@ class _VampireViewState extends State<VampireView> {
   int? seen;
   int? lastOut;
   int winner = -1;
+
+  /// Oyun biçimi: false klasik (vampirler), true Köylüler ve Gölgeler.
+  bool shadows = false;
 
   PartiPlay get p => widget.play;
   String t(String k, [Map<String, Object> a = const {}]) => p.t(k, a);
@@ -192,10 +201,36 @@ class _VampireViewState extends State<VampireView> {
       return Lobby(
         play: p,
         spec: const LobbySpec(minP: 5, maxP: 12, defP: 6, times: [60, 120, 180, 300], defTime: 120),
-        emoji: '🧛',
+        emoji: shadows ? '🌘' : '🧛',
         onStart: _start,
+        extra: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              ChoiceChip(
+                key: const ValueKey('mode-classic'),
+                label: Text(gt(p.lang, 'g_classic')),
+                selected: !shadows,
+                onSelected: (_) => setState(() => shadows = false),
+              ),
+              ChoiceChip(
+                key: const ValueKey('mode-shadows'),
+                avatar: const Icon(Icons.dark_mode, size: 18),
+                label: Text(gt(p.lang, 'g_mode')),
+                selected: shadows,
+                onSelected: (_) => setState(() => shadows = true),
+              ),
+            ]),
+            if (shadows)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(gt(p.lang, 'g_modeNote'), textAlign: TextAlign.center, style: const TextStyle(color: kStudioSubtle)),
+              ),
+          ]),
+        ),
       );
     }
+    if (shadows) return GolgeLocal(play: p, settings: v);
     final bar = PBar(left: '${t('night')} $night', status: '${t('alive')}: ${living.length}/${v.count}');
     Widget body;
     switch (phase) {

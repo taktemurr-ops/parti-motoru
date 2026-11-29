@@ -45,6 +45,9 @@ abstract class PartiKind {
 
   Widget build(PartiPlay play);
 
+  /// Çevrimiçi masada seçilebilen oyuncu sayıları; boşsa tür çevrimiçi değil.
+  List<int> get onlineSeats => const [];
+
   List<GameStat> get stats => const [
         GameStat('games_played', 'Oynanan oyun', 'Games played', scale: 5),
         GameStat('points', 'Kazanılan puan', 'Points scored', scale: 25),
@@ -85,7 +88,11 @@ class PartiRules extends GameRules<PLevel> {
   List<String> get optionalMechanics => const [];
 
   @override
-  List<GameModeId> get modes => const [GameModeId.campaign, GameModeId.daily];
+  List<GameModeId> get modes =>
+      kind.onlineSeats.isEmpty ? const [GameModeId.campaign, GameModeId.daily] : const [GameModeId.campaign, GameModeId.daily, GameModeId.online];
+
+  @override
+  List<int> get onlineSeatChoices => kind.onlineSeats;
 
   @override
   List<GameStat> get gameStats => kind.stats;

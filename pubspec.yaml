@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_tts: ^4.2.5
   shared_preferences: ^2.3.2
   studio_core:
     git:

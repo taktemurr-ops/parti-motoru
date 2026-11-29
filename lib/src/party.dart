@@ -84,7 +84,10 @@ class Lobby extends StatefulWidget {
   final LobbySpec spec;
   final String emoji;
   final void Function(PSettings s) onStart;
-  const Lobby({super.key, required this.play, required this.spec, required this.emoji, required this.onStart});
+
+  /// Türün kendi seçenekleri (ör. oyun biçimi); oyuncu listesinin üstünde.
+  final Widget? extra;
+  const Lobby({super.key, required this.play, required this.spec, required this.emoji, required this.onStart, this.extra});
 
   @override
   State<Lobby> createState() => _LobbyState();
@@ -189,6 +192,7 @@ class _LobbyState extends State<Lobby> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       children: [
         Center(child: Text(widget.emoji, style: const TextStyle(fontSize: 54))),
+        if (widget.extra != null) widget.extra!,
         _label(t('players')),
         StudioPanel(
           margin: EdgeInsets.zero,
