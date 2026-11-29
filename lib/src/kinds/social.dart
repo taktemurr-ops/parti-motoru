@@ -55,7 +55,7 @@ class VampireKind extends PartiKind {
   List<int> get onlineSeats => const [5, 6, 7, 8, 9, 10, 11, 12];
 
   @override
-  Widget build(PartiPlay play) => play.ctx.match != null ? GolgeOnline(play: play) : VampireView(play: play);
+  Widget build(PartiPlay play) => play.ctx.match != null ? GolgeDealGate(play: play) : VampireView(play: play);
 }
 
 class VampireView extends StatefulWidget {
