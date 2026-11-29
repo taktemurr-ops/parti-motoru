@@ -6,6 +6,8 @@ import 'package:studio_core/app/game_api.dart';
 import 'package:studio_core/app/services/audio.dart';
 import 'package:studio_core/core/rng.dart';
 import 'package:studio_core/core/strings.dart';
+import 'package:studio_core/online/online_service.dart';
+import 'package:studio_core/online/server_api.dart';
 
 import '../core.dart';
 import '../party.dart';
@@ -569,9 +571,80 @@ class _GolgeLocalState extends State<GolgeLocal> {
 
 /// Çevrimiçi masa: herkes kendi telefonunda rolünü görür; gece eylemleri ve
 /// gündüz oyları masaya hamle olarak yazılır. Konuşma masanın sohbetinde.
+/// Sunucudaki dağıtım sırası (Cloud Functions `golgeDealRoles`): masa başına
+/// bir kez sunucunun rastgeleliğiyle üretilir; böylece masayı kuran cihaz
+/// tohumu seçerek rol ayarlayamaz. İşlev kapalıysa, dağıtılmamışsa ya da
+/// birkaç denemede ulaşılamazsa null (eski tohumlu dağıtım kullanılır).
+Future<List<int>?> golgeServerOrder(MatchLink link, {int tries = 4, Duration wait = const Duration(milliseconds: 1500)}) async {
+  if (link is! OnlineMatchLink || !ServerApi.purchasesEnabled) return null;
+  for (var k = 0; k < tries; k++) {
+    try {
+      final r = await ServerApi.call('golgeDealRoles', {'matchId': link.m.id});
+      final o = r?['order'];
+      if (o is List && o.length == 12) {
+        final order = [for (final x in o) x is num ? x.toInt() : -1];
+        if ((List.of(order)..sort()).join(',') == List.generate(12, (i) => i).join(',')) return order;
+        return null;
+      }
+    } on ServerRejected {
+      return null;
+    }
+    if (k + 1 < tries) await Future<void>.delayed(wait);
+  }
+  return null;
+}
+
+/// Çevrimiçi masanın girişi: önce rol dağıtım sırası sunucudan istenir
+/// (kısa bekleme ekranı), sonra masa kurulur.
+class GolgeDealGate extends StatefulWidget {
+  final PartiPlay play;
+  const GolgeDealGate({super.key, required this.play});
+
+  @override
+  State<GolgeDealGate> createState() => _GolgeDealGateState();
+}
+
+class _GolgeDealGateState extends State<GolgeDealGate> {
+  bool _ready = false;
+  List<int>? _order;
+
+  @override
+  void initState() {
+    super.initState();
+    final m = widget.play.ctx.match;
+    if (m == null || !ServerApi.purchasesEnabled) {
+      _ready = true;
+    } else {
+      unawaited(golgeServerOrder(m).then((o) {
+        if (mounted) {
+          setState(() {
+            _order = o;
+            _ready = true;
+          });
+        }
+      }));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready) return GolgeOnline(play: widget.play, order: _order);
+    return Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const CircularProgressIndicator(),
+        const SizedBox(height: 14),
+        Icon(Icons.nightlight_round, color: const Color(0xFFD8D2E8).withValues(alpha: 0.8), size: 32),
+      ]),
+    );
+  }
+}
+
 class GolgeOnline extends StatefulWidget {
   final PartiPlay play;
-  const GolgeOnline({super.key, required this.play});
+
+  /// Sunucunun dağıtım sırası; null: maçın ortak tohumundan deste.
+  final List<int>? order;
+  const GolgeOnline({super.key, required this.play, this.order});
 
   /// Testler: bu cihazın oyuncusu da botla oynar.
   static bool autoplay = false;
@@ -586,7 +659,7 @@ final Map<int, String> _pending = {};
 
 class _GolgeOnlineState extends State<GolgeOnline> {
   late final MatchLink m = widget.play.ctx.match!;
-  late final GolgeGame g = GolgeGame.deal(m.names.length, widget.play.deck.a);
+  late final GolgeGame g = GolgeGame.deal(m.names.length, widget.order ?? widget.play.deck.a);
   StreamSubscription<(int, String)>? _sub;
   Timer? _botTimer;
   String _phaseKey = '';
