@@ -82,8 +82,9 @@ class _ScenePainter extends CustomPainter {
             fill(Colors.white.withValues(alpha: 0.5)));
       }
     }
-    final m = Offset(s.width * 0.82, s.height * 0.1);
-    final mr = math.min(s.width, s.height) * 0.06;
+    // Gök cismi üst çubuğun ve sayacın altında kalır (üst üste binmez).
+    final mr = math.min(34.0, math.min(s.width, s.height) * 0.05);
+    final m = Offset(s.width - mr * 2.2, math.max(s.height * 0.16, 110));
     c.drawCircle(m, mr * 1.8, fill((night ? const Color(0xFFE8E0C8) : const Color(0xFFFFC46B)).withValues(alpha: 0.12)));
     c.drawCircle(m, mr, fill(night ? const Color(0xFFE8E0C8) : const Color(0xFFFFC46B)));
     if (night) c.drawCircle(m + Offset(mr * 0.45, -mr * 0.2), mr * 0.9, fill(const Color(0xFF151A3D)));
