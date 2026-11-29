@@ -14,11 +14,7 @@ dependencies:
   studio_core:
     git:
       url: https://github.com/taktemurr-ops/studio-core
-<<<<<<< HEAD
-      ref: fdcc42fdd4862af7ffa0715e5e192df7cd6828ab
-=======
-      ref: 03150e68943820332fa29ed78a09604f1ed721cb
->>>>>>> origin/ek6-golge-sunucu
+      ref: 11fc5fe0da0b93c6ba5fdbfd62ab4d68a245926c
 
 dev_dependencies:
   flutter_test:
