@@ -317,10 +317,17 @@ void main() {
       return srv.call(name, data);
     });
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: PartiStage(ctx: _ctx(gl, 'tr', [], link: t.link(1)), rules: rules))));
-    for (var k = 0; k < 20 && find.byType(GolgeOnline).evaluate().isEmpty; k++) {
+    // Önce cihaz içi masa kurulabilir; masaya gelen sunucu özetini görünce sunucu moduna geçer.
+    bool serverMode() {
+      final f = find.byType(GolgeOnline);
+      return f.evaluate().isNotEmpty && tester.widget<GolgeOnline>(f).server != null;
+    }
+
+    for (var k = 0; k < 60 && !serverMode(); k++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(tester.widget<GolgeOnline>(find.byType(GolgeOnline)).server, isNotNull, reason: 'cihaz içi moda geçmedi');
+    expect(serverMode(), isTrue, reason: 'sunucu moduna geçmedi');
+    expect(fails, lessThan(0), reason: 'ulaşılamayınca yeniden denendi');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });
