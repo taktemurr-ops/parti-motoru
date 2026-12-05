@@ -14,6 +14,7 @@ import '../party.dart';
 import '../texts.dart';
 import 'golge_logic.dart';
 import 'golge_texts.dart';
+import 'golge_view.dart';
 import 'narrator.dart';
 
 // ---------------------------------------------------------------- ortak
@@ -219,27 +220,39 @@ class SeatPicker extends StatelessWidget {
 }
 
 /// Anlatıcı cümleleri: son olaylardan okunacak satırlar.
-List<String> gNarrate(String lang, GolgeGame g, List<GEvent> evs, String Function(int) name) {
+List<String> gNarrate(String lang, GolgeGame g, List<GEvent> evs, String Function(int) name) =>
+    gNarrateWith(lang, (s) => g.roles[s], g.count, g.phase, g.hunter, evs, name);
+
+/// Olayların anlatımı; [roleOf] bilinmeyen rol için null döndürebilir
+/// (sunucu modunda yalnız ölenlerin rolü açıktır).
+List<String> gNarrateWith(String lang, GRole? Function(int) roleOf, int count, GPhase phase, int hunter, List<GEvent> evs,
+    String Function(int) name) {
+  String role(int s) {
+    final r = roleOf(s);
+    return r == null ? '' : ' (${gRoleName(lang, r)})';
+  }
+
   final out = <String>[];
   for (final e in evs) {
     switch (e.kind) {
       case 'saved':
         out.add(gt(lang, 'n_saved'));
       case 'dawn':
-        out.add(e.seat < 0 ? gt(lang, 'n_dawnNone') : '${gt(lang, 'n_dawn', {'n': name(e.seat)})} (${gRoleName(lang, g.roles[e.seat])})');
+        out.add(e.seat < 0 ? gt(lang, 'n_dawnNone') : '${gt(lang, 'n_dawn', {'n': name(e.seat)})}${role(e.seat)}');
       case 'out':
-        out.add(e.seat < 0 ? gt(lang, 'n_outNone') : '${gt(lang, 'n_out', {'n': name(e.seat)})} (${gRoleName(lang, g.roles[e.seat])})');
+        out.add(e.seat < 0 ? gt(lang, 'n_outNone') : '${gt(lang, 'n_out', {'n': name(e.seat)})}${role(e.seat)}');
       case 'shot':
-        out.add('${gt(lang, 'n_shot', {'n': name(e.seat)})} (${gRoleName(lang, g.roles[e.seat])})');
+        out.add('${gt(lang, 'n_shot', {'n': name(e.seat)})}${role(e.seat)}');
       case 'win':
+        final deli = [for (var i = 0; i < count; i++) if (roleOf(i) == GRole.deli) i];
         out.add(switch (e.seat) {
           0 => gt(lang, 'n_winVillage'),
           1 => gt(lang, 'n_winShadow'),
-          _ => gt(lang, 'n_winDeli', {'n': name([for (var i = 0; i < g.count; i++) if (g.roles[i] == GRole.deli) i].first)}),
+          _ => gt(lang, 'n_winDeli', {'n': deli.isEmpty ? '' : name(deli.first)}),
         });
     }
   }
-  if (g.phase == GPhase.hunter && g.hunter >= 0) out.add(gt(lang, 'n_hunter', {'n': name(g.hunter)}));
+  if (phase == GPhase.hunter && hunter >= 0) out.add(gt(lang, 'n_hunter', {'n': name(hunter)}));
   return out;
 }
 
@@ -569,23 +582,24 @@ class _GolgeLocalState extends State<GolgeLocal> {
 
 // ---------------------------------------------------------------- çevrimiçi
 
-/// Çevrimiçi masa: herkes kendi telefonunda rolünü görür; gece eylemleri ve
-/// gündüz oyları masaya hamle olarak yazılır. Konuşma masanın sohbetinde.
-/// Sunucudaki dağıtım sırası (Cloud Functions `golgeDealRoles`): masa başına
-/// bir kez sunucunun rastgeleliğiyle üretilir; böylece masayı kuran cihaz
-/// tohumu seçerek rol ayarlayamaz. İşlev kapalıysa, dağıtılmamışsa ya da
-/// birkaç denemede ulaşılamazsa null (eski tohumlu dağıtım kullanılır).
-Future<List<int>?> golgeServerOrder(MatchLink link, {int tries = 4, Duration wait = const Duration(milliseconds: 1500)}) async {
-  if (link is! OnlineMatchLink || !ServerApi.purchasesEnabled) return null;
+/// Çevrimiçi masa: herkes kendi telefonunda rolünü görür.
+///
+/// Sunucu modu (Cloud Functions `golgeAct`, derlemede FIREBASE_FUNCTIONS=1):
+/// roller sunucuda dağıtılır ve gece/gündüz sunucuda çözülür; cihaz yalnız
+/// kendi rolünü ve rolünün bildiklerini alır (falcı yalnız kendi sorgusunu,
+/// gölge diğer gölgeleri). Masaya sunucunun açık özeti yazılır.
+///
+/// İşlev kapalıysa, dağıtılmamışsa ya da birkaç denemede ulaşılamazsa eski
+/// cihaz içi mod: maçın tohumundan dağıtım, hamleler masaya ('n:'/'v:'/'h:').
+/// O modda roller masadaki cihazlarda bilinir.
+Future<Map<Object?, Object?>?> golgeServerJoin(MatchLink link,
+    {int tries = 4, Duration wait = const Duration(milliseconds: 1500)}) async {
+  if (link is! OnlineMatchLink || !ServerApi.purchasesEnabled || link.spectating) return null;
   for (var k = 0; k < tries; k++) {
     try {
-      final r = await ServerApi.call('golgeDealRoles', {'matchId': link.m.id});
-      final o = r?['order'];
-      if (o is List && o.length == 12) {
-        final order = [for (final x in o) x is num ? x.toInt() : -1];
-        if ((List.of(order)..sort()).join(',') == List.generate(12, (i) => i).join(',')) return order;
-        return null;
-      }
+      final r = await ServerApi.call('golgeAct', {'matchId': link.m.id, 'op': 'join', 'seat': link.mySeat});
+      final me = r?['me'];
+      if (me is Map && me['role'] is num) return me;
     } on ServerRejected {
       return null;
     }
@@ -594,11 +608,17 @@ Future<List<int>?> golgeServerOrder(MatchLink link, {int tries = 4, Duration wai
   return null;
 }
 
-/// Çevrimiçi masanın girişi: önce rol dağıtım sırası sunucudan istenir
-/// (kısa bekleme ekranı), sonra masa kurulur.
+/// Masada sunucunun özeti var mı (başka bir cihaz sunucu modunda oynuyor).
+bool golgeServerTable(MatchLink link) => link.history.any((e) => ServerSeatView.isPublic(e.$1, e.$2));
+
+/// Çevrimiçi masanın girişi: önce sunucu masası istenir (kısa bekleme
+/// ekranı); yoksa cihaz içi moda geçilir.
 class GolgeDealGate extends StatefulWidget {
   final PartiPlay play;
   const GolgeDealGate({super.key, required this.play});
+
+  /// Testler: sunucuya ulaşılamayınca denemeler arası bekleme.
+  static Duration retryWait = const Duration(milliseconds: 1500);
 
   @override
   State<GolgeDealGate> createState() => _GolgeDealGateState();
@@ -606,7 +626,8 @@ class GolgeDealGate extends StatefulWidget {
 
 class _GolgeDealGateState extends State<GolgeDealGate> {
   bool _ready = false;
-  List<int>? _order;
+  Map<Object?, Object?>? _me;
+  int _gen = 0;
 
   @override
   void initState() {
@@ -615,20 +636,44 @@ class _GolgeDealGateState extends State<GolgeDealGate> {
     if (m == null || !ServerApi.purchasesEnabled) {
       _ready = true;
     } else {
-      unawaited(golgeServerOrder(m).then((o) {
-        if (mounted) {
-          setState(() {
-            _order = o;
-            _ready = true;
-          });
-        }
-      }));
+      unawaited(_join(m));
     }
+  }
+
+  Future<void> _join(MatchLink m) async {
+    // Masada sunucu özeti varsa cihaz içi moda geçilmez: ulaşana kadar denenir.
+    var me = await golgeServerJoin(m, wait: GolgeDealGate.retryWait);
+    while (me == null && mounted && golgeServerTable(m)) {
+      await Future<void>.delayed(GolgeDealGate.retryWait * 2);
+      if (!mounted) return;
+      me = await golgeServerJoin(m, tries: 1);
+    }
+    if (!mounted) return;
+    setState(() {
+      _me = me;
+      _ready = true;
+      _gen++;
+    });
+  }
+
+  /// Cihaz içi moddayken masaya sunucu özeti geldi: sunucu moduna geç.
+  void _serverSeen() {
+    final m = widget.play.ctx.match;
+    if (m == null || _me != null || !_ready) return;
+    setState(() => _ready = false);
+    unawaited(_join(m));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_ready) return GolgeOnline(play: widget.play, order: _order);
+    if (_ready) {
+      return GolgeOnline(
+        key: ValueKey(_gen),
+        play: widget.play,
+        server: _me,
+        onServerSeen: ServerApi.purchasesEnabled ? _serverSeen : null,
+      );
+    }
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         const CircularProgressIndicator(),
@@ -642,9 +687,12 @@ class _GolgeDealGateState extends State<GolgeDealGate> {
 class GolgeOnline extends StatefulWidget {
   final PartiPlay play;
 
-  /// Sunucunun dağıtım sırası; null: maçın ortak tohumundan deste.
-  final List<int>? order;
-  const GolgeOnline({super.key, required this.play, this.order});
+  /// Sunucu modu: golgeAct 'join' yanıtındaki özel bilgi; null: cihaz içi mod.
+  final Map<Object?, Object?>? server;
+
+  /// Cihaz içi moddayken masada sunucu özeti görüldü.
+  final VoidCallback? onServerSeen;
+  const GolgeOnline({super.key, required this.play, this.server, this.onServerSeen});
 
   /// Testler: bu cihazın oyuncusu da botla oynar.
   static bool autoplay = false;
@@ -654,12 +702,14 @@ class GolgeOnline extends StatefulWidget {
 }
 
 /// Reddedilen (eşzamanlı) hamle sonrası masa yeniden kurulunca aynı niyet
-/// yeniden gönderilir: tohum -> hamle.
+/// yeniden gönderilir: tohum -> hamle (cihaz içi mod).
 final Map<int, String> _pending = {};
 
 class _GolgeOnlineState extends State<GolgeOnline> {
   late final MatchLink m = widget.play.ctx.match!;
-  late final GolgeGame g = GolgeGame.deal(m.names.length, widget.order ?? widget.play.deck.a);
+  GolgeGame? _g;
+  late final GolgeSeatView v;
+  ServerSeatView? get sv => v is ServerSeatView ? v as ServerSeatView : null;
   StreamSubscription<(int, String)>? _sub;
   Timer? _botTimer;
   String _phaseKey = '';
@@ -669,34 +719,55 @@ class _GolgeOnlineState extends State<GolgeOnline> {
   bool voice = true;
   bool showRole = true;
   bool _finished = false;
+  final Set<String> _inflight = {};
 
   PartiPlay get p => widget.play;
   String get lang => p.lang;
   int get me => m.mySeat;
   String name(int i) => p.ctx.seatName(i);
-  List<String> get names => [for (var i = 0; i < g.count; i++) name(i)];
+  List<String> get names => [for (var i = 0; i < v.count; i++) name(i)];
   String t(String k, [Map<String, Object> a = const {}]) => gt(lang, k, a);
 
   @override
   void initState() {
     super.initState();
-    for (final (s, mv) in m.history) {
-      g.apply(s, mv);
+    final priv = widget.server;
+    if (priv != null) {
+      final s = ServerSeatView(me, m.names.length)..applyPrivate(priv);
+      for (final (seat, mv) in m.history) {
+        if (ServerSeatView.isPublic(seat, mv)) s.applyPublic(mv);
+      }
+      v = s;
+    } else {
+      final g = _g = GolgeGame.deal(m.names.length, p.deck.a);
+      for (final (seat, mv) in m.history) {
+        g.apply(seat, mv);
+      }
+      v = LocalSeatView(g, me);
     }
-    logSeen = g.log.length;
-    feed = gNarrate(lang, g, g.log.length > 3 ? g.log.sublist(g.log.length - 3) : g.log, name);
+    logSeen = v.log.length;
+    feed = _narrate(v.log.length > 3 ? v.log.sublist(v.log.length - 3) : v.log);
     _sub = m.moves.listen((e) {
       if (!mounted) return;
-      setState(() => g.apply(e.$1, e.$2));
+      final pub = ServerSeatView.isPublic(e.$1, e.$2);
+      final s = sv;
+      if (s != null) {
+        if (pub) setState(() => s.applyPublic(e.$2));
+      } else if (pub) {
+        widget.onServerSeen?.call();
+        return;
+      } else {
+        setState(() => _g!.apply(e.$1, e.$2));
+      }
       _changed();
     });
-    _botTimer = Timer.periodic(const Duration(milliseconds: 1400), (_) => _bots());
+    _botTimer = Timer.periodic(const Duration(milliseconds: 1400), (_) => sv != null ? _serverTick() : _bots());
     final pend = _pending[p.seed];
-    if (pend != null && g.owes(me)) {
+    if (sv == null && pend != null && v.owes) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _send(pend));
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _say(g.phase == GPhase.night ? t('n_night') : t('n_day'));
+      if (mounted) _say(v.phase == GPhase.night ? t('n_night') : t('n_day'));
       _changed();
     });
   }
@@ -709,12 +780,26 @@ class _GolgeOnlineState extends State<GolgeOnline> {
     super.dispose();
   }
 
+  List<String> _narrate(List<GEvent> evs) => gNarrateWith(lang, v.roleOf, v.count, v.phase, v.hunter, evs, name);
+
   void _say(String s) {
     if (voice && s.isNotEmpty) unawaited(Narrator.say(lang, s));
   }
 
   void _send(String move) {
-    if (!g.owes(me)) return;
+    if (!v.owes) return;
+    final s = sv;
+    if (s != null) {
+      final parts = move.split(':');
+      final target = int.tryParse(parts.length == 2 ? parts[1] : '');
+      if (target == null) return;
+      s.sent(parts[0], target);
+      p.sfx(Sfx.tap);
+      setState(() {});
+      unawaited(_call(parts[0], target: target));
+      return;
+    }
+    final g = _g!;
     if (!g.apply(me, move)) return;
     _pending[p.seed] = move;
     p.sfx(Sfx.tap);
@@ -723,8 +808,70 @@ class _GolgeOnlineState extends State<GolgeOnline> {
     _changed();
   }
 
-  /// Ev sahibi, botların ve bağlantısı kopanların hamlelerini gönderir.
+  /// golgeAct isteği (sunucu modu); yanıttaki özel bilgi uygulanır.
+  Future<void> _call(String op, {int? target}) async {
+    final s = sv!;
+    final key = op == 'n' || op == 'v' || op == 'h' ? 'act' : op;
+    if (!_inflight.add(key)) return;
+    try {
+      final r = await ServerApi.call('golgeAct', {
+        'matchId': (m as OnlineMatchLink).m.id,
+        'op': op,
+        'seat': me,
+        if (target != null) 'target': target,
+      });
+      if (!mounted) return;
+      final mine = r?['me'];
+      if (mine is Map) s.applyPrivate(mine);
+      if (key == 'act' && (r == null || r['ok'] == false)) s.unsent();
+      setState(() {});
+      _changed();
+    } on ServerRejected {
+      if (mounted && key == 'act') setState(s.unsent);
+    } catch (_) {
+      if (mounted && key == 'act') setState(s.unsent);
+    } finally {
+      _inflight.remove(key);
+    }
+  }
+
+  /// Sunucu modu: kendi özel bilgisini tazeler, ev sahibi bot ve kopmuş
+  /// koltukların sırasını sunucuya bildirir (hamleyi sunucu seçer).
+  void _serverTick() {
+    final s = sv;
+    if (!mounted || s == null || s.phase == GPhase.over) return;
+    _ticks++;
+    if (GolgeOnline.autoplay && s.owes) {
+      final r = SeededRandom(mixSeed([p.seed, s.night, me, s.phase.index, _ticks]));
+      T pick<T>(List<T> l) => l[r.nextInt(l.length)];
+      if (s.needsNight) {
+        _send('n:${pick(s.nightTargets)}');
+      } else if (s.needsVote) {
+        final others = [for (final i in s.living) if (i != me) i];
+        _send('v:${others.isEmpty || r.nextInt(5) == 0 ? -1 : pick(others)}');
+      } else if (s.hunterMine && s.hunterTargets.isNotEmpty) {
+        _send('h:${pick(s.hunterTargets)}');
+      }
+    }
+    final night = s.phase == GPhase.night;
+    // Yeni gece: rolün bu geceki bilgisi (ebe: dün korunan; gölge: ortakların seçimi).
+    if (night && s.isAlive(me) && s.actorRole && (!s.privateFresh || (s.myRole == GRole.golge && s.mates.any(s.isAlive) && _ticks.isEven))) {
+      unawaited(_call('state'));
+    }
+    if (!m.isHost) return;
+    bool auto(int i) => i != me && (p.ctx.role(i) == SeatRole.ai || m.dropped.contains(i));
+    final due = switch (s.phase) {
+      GPhase.day => [for (final i in s.living) if (auto(i) && !s.votes.containsKey(i)) i].isNotEmpty,
+      GPhase.night => _ticks % 3 == 0 && [for (final i in s.living) if (i != me && m.dropped.contains(i)) i].isNotEmpty,
+      GPhase.hunter => _ticks.isEven && auto(s.hunter),
+      GPhase.over => false,
+    };
+    if (due) unawaited(_call('tick'));
+  }
+
+  /// Ev sahibi, botların ve bağlantısı kopanların hamlelerini gönderir (cihaz içi mod).
   void _bots() {
+    final g = _g!;
     if (!mounted || g.phase == GPhase.over) return;
     if (GolgeOnline.autoplay && g.owes(me)) {
       final mv = g.botMove(me, SeededRandom(mixSeed([p.seed, g.night, me, g.phase.index, 7])));
@@ -756,79 +903,82 @@ class _GolgeOnlineState extends State<GolgeOnline> {
 
   void _changed() {
     if (!mounted) return;
-    if (g.log.length > logSeen) {
-      final evs = g.log.sublist(logSeen);
-      logSeen = g.log.length;
-      final lines = gNarrate(lang, g, evs, name);
-      if (g.phase == GPhase.night) lines.add(t('n_night'));
-      if (g.phase == GPhase.day && !evs.any((e) => e.kind == 'win')) lines.add(t('n_day'));
+    if (v.log.length > logSeen) {
+      final evs = v.log.sublist(logSeen);
+      logSeen = v.log.length;
+      final lines = _narrate(evs);
+      if (v.phase == GPhase.night) lines.add(t('n_night'));
+      if (v.phase == GPhase.day && !evs.any((e) => e.kind == 'win')) lines.add(t('n_day'));
       setState(() => feed = lines);
       _say(lines.join(' '));
       p.sfx(evs.any((e) => e.seat >= 0 && e.kind != 'win') ? Sfx.lose : Sfx.unlock);
     }
-    if (!g.owes(me)) _pending.remove(p.seed);
-    if (g.phase == GPhase.over && !_finished) {
+    if (!v.owes) _pending.remove(p.seed);
+    if (v.phase == GPhase.over && !_finished) {
       _finished = true;
-      final ws = [for (var i = 0; i < g.count; i++) if (g.won(i)) i];
-      unawaited(m.finish(ws.isEmpty ? -1 : ws.first, iWon: g.won(me)).catchError((Object _) {}));
+      final ws = [for (var i = 0; i < v.count; i++) if (v.won(i)) i];
+      unawaited(m.finish(ws.isEmpty ? -1 : ws.first, iWon: v.won(me)).catchError((Object _) {}));
     }
   }
 
   String _prompt() {
-    if (!g.isAlive(me) && g.phase != GPhase.over) return t('g_dead');
-    switch (g.phase) {
+    if (!v.isAlive(me) && v.phase != GPhase.over && !v.hunterMine) return t('g_dead');
+    switch (v.phase) {
       case GPhase.night:
-        if (!g.needsNight(me)) return g.nightActs.containsKey(me) ? t('g_wait') : t('n_night');
-        return t(switch (g.roles[me]) { GRole.golge => 'g_pickShadow', GRole.ebe => 'g_pickEbe', _ => 'g_pickFalci' });
+        if (!v.needsNight) return v.actedTonight ? t('g_wait') : t('n_night');
+        return t(switch (v.myRole) { GRole.golge => 'g_pickShadow', GRole.ebe => 'g_pickEbe', _ => 'g_pickFalci' });
       case GPhase.day:
-        return g.needsVote(me) ? pt(lang, 'voteNote') : t('g_voted');
+        return v.needsVote ? pt(lang, 'voteNote') : t('g_voted');
       case GPhase.hunter:
-        return g.hunter == me ? t('g_pickHunter') : t('n_hunter', {'n': name(g.hunter)});
+        return v.hunter == me ? t('g_pickHunter') : t('n_hunter', {'n': name(v.hunter)});
       case GPhase.over:
         return '';
     }
   }
 
+  Widget _roleTile(int i) {
+    final r = v.roleOf(i);
+    return ListTile(
+      leading: Icon(r == null ? Icons.help_outline : gRoleIcon(r), color: r == null ? Colors.white54 : gRoleColor(r)),
+      title: Text(name(i), style: TextStyle(color: Colors.white, decoration: v.alive[i] ? null : TextDecoration.lineThrough)),
+      subtitle: Text(r == null ? '' : gRoleName(lang, r), style: const TextStyle(color: Color(0xFFD8D2E8))),
+      trailing: v.won(i) ? const Icon(Icons.emoji_events, color: Color(0xFFF2C94C)) : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final role = g.roles[me];
-    final night = g.phase == GPhase.night;
+    final role = v.myRole;
+    final known = sv == null || sv!.hasRole;
+    final night = v.phase == GPhase.night;
     Set<int> choices = const {};
     void Function(int)? onPick;
-    if (g.isAlive(me) || (g.phase == GPhase.hunter && g.hunter == me)) {
-      if (g.needsNight(me)) {
-        choices = g.nightTargets(me).toSet();
-        onPick = (i) => _send('n:$i');
-      } else if (g.needsVote(me)) {
-        choices = {for (final i in g.living) if (i != me) i};
-        onPick = (i) => _send('v:$i');
-      } else if (g.phase == GPhase.hunter && g.hunter == me) {
-        choices = g.hunterTargets.toSet();
-        onPick = (i) => _send('h:$i');
-      }
+    if (v.needsNight) {
+      choices = v.nightTargets.toSet();
+      onPick = (i) => _send('n:$i');
+    } else if (v.needsVote) {
+      choices = {for (final i in v.living) if (i != me) i};
+      onPick = (i) => _send('v:$i');
+    } else if (v.hunterMine) {
+      choices = v.hunterTargets.toSet();
+      onPick = (i) => _send('h:$i');
     }
-    final mates = [for (var i = 0; i < g.count; i++) if (role == GRole.golge && g.roles[i] == GRole.golge && i != me) i];
+    final mates = role == GRole.golge ? v.mates : const <int>[];
     final seenLines = [
       if (role == GRole.falci)
-        for (final e in g.seen.entries) t(e.value ? 'g_isShadow' : 'g_notShadow', {'n': name(e.key)})
+        for (final e in v.seen.entries) t(e.value ? 'g_isShadow' : 'g_notShadow', {'n': name(e.key)})
     ];
     final bar = PBar(
-      left: night ? '${pt(lang, 'night')} ${g.night}' : pt(lang, 'day'),
-      status: '${pt(lang, 'alive')}: ${g.living.length}/${g.count}',
+      left: night ? '${pt(lang, 'night')} ${v.night}' : pt(lang, 'day'),
+      status: '${pt(lang, 'alive')}: ${v.living.length}/${v.count}',
       extra: [_voiceBtn(lang, voice, () => setState(() => voice = !voice))],
     );
     final Widget body;
-    if (g.phase == GPhase.over) {
-      final sc = [for (var i = 0; i < g.count; i++) g.won(i) ? 1 : 0];
+    if (v.phase == GPhase.over) {
+      final sc = [for (var i = 0; i < v.count; i++) v.won(i) ? 1 : 0];
       body = ListView(padding: const EdgeInsets.all(16), children: [
         _NarrBox(feed),
-        for (var i = 0; i < g.count; i++)
-          ListTile(
-            leading: Icon(gRoleIcon(g.roles[i]), color: gRoleColor(g.roles[i])),
-            title: Text(name(i), style: TextStyle(color: Colors.white, decoration: g.alive[i] ? null : TextDecoration.lineThrough)),
-            subtitle: Text(gRoleName(lang, g.roles[i]), style: const TextStyle(color: Color(0xFFD8D2E8))),
-            trailing: sc[i] > 0 ? const Icon(Icons.emoji_events, color: Color(0xFFF2C94C)) : null,
-          ),
+        for (var i = 0; i < v.count; i++) _roleTile(i),
         BigBtn(
           label: pt(lang, 'finish'),
           icon: Icons.flag,
@@ -844,7 +994,7 @@ class _GolgeOnlineState extends State<GolgeOnline> {
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: const Color(0xCC14132C), borderRadius: BorderRadius.circular(18)),
-            child: showRole
+            child: showRole && known
                 ? Row(children: [
                     RoleToken(role: role, lang: lang, size: 56),
                     const SizedBox(width: 12),
@@ -861,7 +1011,9 @@ class _GolgeOnlineState extends State<GolgeOnline> {
         ),
         if (showRole && mates.isNotEmpty)
           _NarrBox([
-            '${t('g_others')}: ${[for (final i in mates) '${name(i)}${g.nightActs[i] != null ? ' → ${name(g.nightActs[i]!)}' : ''}'].join(', ')}'
+            '${t('g_others')}: ${[
+              for (final i in mates) '${name(i)}${v.matePick(i) != null ? ' → ${name(v.matePick(i)!)}' : ''}'
+            ].join(', ')}'
           ]),
         if (showRole && seenLines.isNotEmpty) _NarrBox(seenLines),
         if (feed.isNotEmpty) _NarrBox(feed),
@@ -871,13 +1023,13 @@ class _GolgeOnlineState extends State<GolgeOnline> {
         const SizedBox(height: 10),
         SeatPicker(
           names: names,
-          alive: g.alive,
+          alive: v.alive,
           choices: choices,
-          tally: g.phase == GPhase.day ? g.tally : const {},
+          tally: v.phase == GPhase.day ? v.tally : const {},
           highlight: me,
           onPick: onPick,
         ),
-        if (g.needsVote(me)) ...[
+        if (v.needsVote) ...[
           const SizedBox(height: 12),
           Center(
             child: OutlinedButton.icon(
